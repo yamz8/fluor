@@ -72,8 +72,8 @@ bin/test       # the Qt Test suite, offscreen
 bin/install    # makepkg -fsi: installs fluor, its icon and launcher entry
 ```
 
-It follows the Omarchy theme's accent, Hyprland's window rounding, and the
-language picked under Setup > Language, all live.
+It follows the Omarchy theme, light or dark, Hyprland's window rounding, and
+the language picked under Setup > Language, all live.
 
 ## License
 

@@ -24,11 +24,31 @@ Item {
     function place(x, width) { return rtl ? gridWidth - x - width : x }
 
     function cellColor(value, self) {
-        if (self) return "#1c1c22"
+        if (self) return win.line
         if (value < 0) return "transparent"
-        if (value >= 0.25) return Qt.rgba(1, 0.42, 0.5, Math.min(0.85, 0.35 + value * 0.6))
-        if (value >= 0.10) return Qt.rgba(0.96, 0.69, 0.25, 0.25 + value)
-        return Qt.rgba(1, 1, 1, Math.min(0.12, value * 1.2))
+        if (value >= 0.25) return Qt.rgba(win.danger.r, win.danger.g, win.danger.b, Math.min(0.85, 0.35 + value * 0.6))
+        if (value >= 0.10) return Qt.rgba(win.caution.r, win.caution.g, win.caution.b, 0.28 + value * 0.35)
+        return Qt.rgba(win.textColor.r, win.textColor.g, win.textColor.b, Math.min(0.14, value * 1.2))
+    }
+
+    // Slanted names overlap once a panel has more than a few dyes. Keep the
+    // selected name, then any that still fit, and leave the rest to the row labels.
+    FontMetrics { id: headerFont; font.pixelSize: 12 }
+    function headerFits(index) {
+        const order = []
+        if (selected >= 0 && selected < rows.length) order.push(selected)
+        for (let i = 0; i < rows.length; ++i)
+            if (i !== selected) order.push(i)
+        const placed = []
+        for (const i of order) {
+            const span = headerFont.advanceWidth(rows[i].name) * 0.72
+            const left = nameWidth + i * cell + cell / 2 - span / 2
+            const box = { left: left, right: left + span }
+            const hits = placed.some(function(other) { return box.right > other.left + 6 && box.left < other.right - 6 })
+            if (i === index) return !hits
+            if (!hits) placed.push(box)
+        }
+        return false
     }
 
     Row {
@@ -42,13 +62,13 @@ Item {
             id: titleLabel
             text: qsTr("Spillover")
             font.bold: true
-            color: "#e6e6ea"
+            color: win.textColor
         }
         Label {
             width: Math.min(implicitWidth, titleRow.width - titleLabel.width - 10)
             anchors.baseline: titleLabel.baseline
             text: qsTr("each row's dye in each column's detector, as a share of its own")
-            color: "#8a8a94"
+            color: win.muted
             font.pixelSize: 12
             elide: Text.ElideRight
         }
@@ -80,9 +100,10 @@ Item {
                     x: parent.width / 2 - 4
                     y: parent.height - 6
                     transformOrigin: Item.TopLeft
-                    rotation: -45
+                    rotation: matrix.rtl ? 45 : -45
                     text: modelData.name
-                    color: index === matrix.selected ? modelData.color : "#b8b8c0"
+                    visible: matrix.headerFits(index)
+                    color: index === matrix.selected ? modelData.color : win.textColor
                     font.pixelSize: 12
                     font.bold: index === matrix.selected
                 }
@@ -132,7 +153,8 @@ Item {
                         Text {
                             anchors.centerIn: parent
                             font.pixelSize: 12
-                            color: modelData >= 0.25 && !parent.self ? "#ffffff" : modelData >= 0.10 ? "#f0e0c0" : "#8a8a94"
+                            color: modelData >= 0.25 && !parent.self ? (theme.light ? win.textColor : "#ffffff")
+                                  : modelData >= 0.10 ? win.textColor : win.muted
                             font.bold: modelData >= 0.25 && !parent.self
                             text: parent.self ? "—" : modelData < 0 ? "?" : modelData < 0.005 ? "" : win.pct(modelData)
                         }

@@ -8,6 +8,7 @@
 #include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QRandomGenerator>
@@ -68,7 +69,7 @@ void registerPortalFilterTypes() {
 }
 
 PortalFileFilter panelFilter() {
-    return {QStringLiteral("Fluor panels"), {{0, QStringLiteral("*.fluor")}}};
+    return {QCoreApplication::translate("PortalFilePicker", "Fluor panels"), {{0, QStringLiteral("*.fluor")}}};
 }
 
 PortalFileFilters panelFilters() {
@@ -214,6 +215,10 @@ void PortalFilePicker::requestFile(const QString &method, const QString &title,
 }
 
 void PortalFilePicker::handleResponse(uint response, const QVariantMap &results) {
+    // A response queued for a dialog we already replaced must not be taken as
+    // the new dialog's answer. The signal's path is the request it belongs to.
+    if (calledFromDBus() && message().path() != m_pendingPath)
+        return;
     const Action action = m_pendingAction;
     clearPending();
 

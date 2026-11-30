@@ -11,12 +11,10 @@
 
 namespace {
 
-// The window shows the part of the spectrum cytometry and microscopy use.
-constexpr double ShownFirst = 340;
-constexpr double ShownLast = 850;
-
-const QColor Text(0xc8, 0xc8, 0xd0);
-const QColor Faint(0x8a, 0x8a, 0x94);
+// The instrument editor allows 300 to 900 nm, so the chart does too. A laser
+// the user retunes to the edge would otherwise be drawn off the plot.
+constexpr double ShownFirst = 300;
+constexpr double ShownLast = 900;
 
 QColor withAlpha(QColor color, double alpha) {
     color.setAlphaF(std::clamp(alpha, 0.0, 1.0));
@@ -60,6 +58,46 @@ void SpectraPlot::setEmptyText(const QString &text) {
         return;
     m_emptyText = text;
     emit emptyTextChanged();
+    update();
+}
+
+void SpectraPlot::setTextColor(const QColor &color) {
+    if (color == m_textColor)
+        return;
+    m_textColor = color;
+    emit textColorChanged();
+    update();
+}
+
+void SpectraPlot::setFaintColor(const QColor &color) {
+    if (color == m_faintColor)
+        return;
+    m_faintColor = color;
+    emit faintColorChanged();
+    update();
+}
+
+void SpectraPlot::setGridColor(const QColor &color) {
+    if (color == m_gridColor)
+        return;
+    m_gridColor = color;
+    emit gridColorChanged();
+    update();
+}
+
+void SpectraPlot::setTagColor(const QColor &color) {
+    if (color == m_tagColor)
+        return;
+    m_tagColor = color;
+    emit tagColorChanged();
+    update();
+}
+
+void SpectraPlot::setLanguage(const QString &language) {
+    if (language == m_language)
+        return;
+    m_language = language;
+    emit languageChanged();
     update();
 }
 
@@ -131,13 +169,15 @@ void SpectraPlot::paint(QPainter *painter) {
     const double step = area.width() < 520 ? 100 : 50;
     for (double nm = std::ceil(ShownFirst / step) * step; nm <= ShownLast; nm += step) {
         const double x = xFor(nm);
-        painter->setPen(QPen(QColor(255, 255, 255, 14), 1));
+        painter->setPen(QPen(m_gridColor, 1));
         painter->drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
-        painter->setPen(Faint);
+        painter->setPen(m_faintColor);
         const QString label = locale.toString(int(nm));
-        painter->drawText(QPointF(x - metrics.horizontalAdvance(label) / 2, area.bottom() + 18), label);
+        const double labelWidth = metrics.horizontalAdvance(label);
+        const double labelX = std::clamp(x - labelWidth / 2, 2.0, std::max(2.0, width() - labelWidth - 2));
+        painter->drawText(QPointF(labelX, area.bottom() + 18), label);
     }
-    painter->setPen(QPen(QColor(255, 255, 255, 40), 1));
+    painter->setPen(QPen(m_gridColor, 1));
     painter->drawLine(area.bottomLeft(), area.bottomRight());
 
     const int selectedChannel = m_selected >= 0 && m_selected < analysis.assigned.size() ? analysis.assigned[m_selected] : -1;
@@ -176,7 +216,9 @@ void SpectraPlot::paint(QPainter *painter) {
         painter->setFont(bold);
         const QString label = locale.toString(panel.lasers[l].nm);
         painter->setPen(withAlpha(color, active ? 1 : 0.4));
-        painter->drawText(QPointF(x - QFontMetricsF(bold).horizontalAdvance(label) / 2, area.top() - 18), label);
+        const double labelWidth = QFontMetricsF(bold).horizontalAdvance(label);
+        const double labelX = std::clamp(x - labelWidth / 2, 2.0, std::max(2.0, width() - labelWidth - 2));
+        painter->drawText(QPointF(labelX, area.top() - 18), label);
         painter->setFont(small);
     }
 
@@ -256,15 +298,15 @@ void SpectraPlot::paint(QPainter *painter) {
     // The wavelength under the pointer.
     if (m_hoverX >= area.left() && m_hoverX <= area.right()) {
         const double nm = nmFor(m_hoverX);
-        painter->setPen(QPen(QColor(255, 255, 255, 70), 1));
+        painter->setPen(QPen(m_textColor, 1));
         painter->drawLine(QPointF(m_hoverX, area.top()), QPointF(m_hoverX, area.bottom()));
         const QString label = QString("%1 nm").arg(locale.toString(int(std::round(nm))));
         const double w = metrics.horizontalAdvance(label) + 10;
         const QRectF tag(std::clamp(m_hoverX - w / 2, area.left(), area.right() - w), area.bottom() + 4, w, 18);
         painter->setPen(Qt::NoPen);
-        painter->setBrush(QColor(0x26, 0x26, 0x2c));
+        painter->setBrush(m_tagColor);
         painter->drawRect(tag);
-        painter->setPen(Text);
+        painter->setPen(m_textColor);
         painter->drawText(tag, Qt::AlignCenter, label);
     }
 
@@ -272,7 +314,7 @@ void SpectraPlot::paint(QPainter *painter) {
         QFont hint = painter->font();
         hint.setPixelSize(15);
         painter->setFont(hint);
-        painter->setPen(Faint);
+        painter->setPen(m_faintColor);
         painter->drawText(area, Qt::AlignCenter, m_emptyText);
     }
 }

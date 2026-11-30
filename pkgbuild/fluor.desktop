@@ -54,5 +54,6 @@ Comment[zh_TW]=依據您的雷射和濾光片設計螢光染料組合
 Exec=fluor open %f
 Icon=fluor
 Terminal=false
+MimeType=application/x-fluor;
 Categories=Science;Biology;
 StartupWMClass=fluor

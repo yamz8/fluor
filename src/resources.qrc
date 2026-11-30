@@ -11,6 +11,7 @@
         <file alias="CompactSpinBox.qml">CompactSpinBox.qml</file>
         <file alias="skill.md">skill.md</file>
         <file alias="format.md">format.md</file>
+        <file alias="fluor.svg">../pkgbuild/fluor.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/ar.json">i18n/ar.json</file>
         <file alias="i18n/bg.json">i18n/bg.json</file>
