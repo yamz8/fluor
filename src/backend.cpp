@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -66,8 +67,8 @@ Backend::Backend(FilePicker *picker, QObject *parent)
             if (QFileInfo(path).suffix().isEmpty()) {
                 path += ".fluor";
                 if (QFileInfo::exists(path)) {
-                    setError(tr("%1 already exists. Save again and choose it to replace it.")
-                                 .arg(QFileInfo(path).fileName()));
+                    setError("%1 already exists. Save again and choose it to replace it.",
+                             {QFileInfo(path).fileName()});
                     emit saveAbandoned();
                     return;
                 }
@@ -79,7 +80,13 @@ Backend::Backend(FilePicker *picker, QObject *parent)
         });
         connect(m_picker, &FilePicker::cancelled, this, &Backend::saveAbandoned);
         connect(m_picker, &FilePicker::failed, this, [this](const QString &message) {
-            setError(message);
+            // The portal already translated this, so keep the sentence as given.
+            m_error = {};
+            m_error.detail.plain = message;
+            m_error.wrapDetail = false;
+            m_error.active = true;
+            m_error.source = nullptr;
+            emit errorChanged();
             emit saveAbandoned();
         });
     }
@@ -109,12 +116,49 @@ void Backend::publish() {
     emit changed();
 }
 
-void Backend::setError(const QString &message) {
-    m_error = message;
+void Backend::setError(const char *source, const QStringList &args) {
+    m_error = {};
+    m_error.source = source;
+    m_error.args = args;
+    m_error.active = true;
     emit errorChanged();
 }
 
-void Backend::clearError() { setError({}); }
+void Backend::setOpenError(const QString &fileName, const PanelMessage &detail) {
+    m_error = {};
+    m_error.source = "Could not open %1: %2";
+    m_error.args = {fileName};
+    m_error.detail = detail;
+    m_error.wrapDetail = true;
+    m_error.active = true;
+    emit errorChanged();
+}
+
+void Backend::clearError() {
+    m_error = {};
+    emit errorChanged();
+}
+
+void Backend::retranslate() {
+    if (m_error.active)
+        emit errorChanged();
+}
+
+QString Backend::error() const {
+    if (!m_error.active)
+        return {};
+    // A portal failure is already a translated sentence.
+    if (!m_error.source)
+        return m_error.detail.plain;
+    const QByteArray key(m_error.source);
+    if (key == "Could not open %1: %2")
+        return tr("Could not open %1: %2").arg(m_error.args.value(0), m_error.detail.text());
+    if (key == "Could not save %1: %2")
+        return tr("Could not save %1: %2").arg(m_error.args.value(0), m_error.args.value(1));
+    if (key == "%1 already exists. Save again and choose it to replace it.")
+        return tr("%1 already exists. Save again and choose it to replace it.").arg(m_error.args.value(0));
+    return {};
+}
 
 void Backend::edit(const std::function<void(Panel &)> &change, const QString &key) {
     const Panel before = m_panel;
@@ -245,10 +289,10 @@ QVariantList Backend::searchDyes(const QString &query) const {
     const QString text = query.trimmed();
     bool numeric = false;
     const int nm = text.toInt(&numeric);
-    struct Hit { const Dye *dye; double rank; };
+    struct Hit { const Dye *dye; int rank; };
     QList<Hit> hits;
     for (const auto &dye : spectra::library()) {
-        double rank = -1;
+        int rank = -1;
         if (text.isEmpty())
             rank = 0;
         else if (numeric)
@@ -257,19 +301,24 @@ QVariantList Backend::searchDyes(const QString &query) const {
             rank = std::abs(dye.ex - nm) <= 30   ? std::abs(dye.ex - nm)
                    : std::abs(dye.em - nm) <= 15 ? 100 + std::abs(dye.em - nm)
                                                  : -1;
-        else if (dye.name.startsWith(text, Qt::CaseInsensitive))
+        else if (dye.name.compare(text, Qt::CaseInsensitive) == 0)
             rank = 0;
-        else if (dye.name.contains(text, Qt::CaseInsensitive))
+        else if (dye.name.startsWith(text, Qt::CaseInsensitive))
             rank = 1;
+        else if (dye.name.contains(text, Qt::CaseInsensitive))
+            rank = 2;
         else if (isSubsequence(compact(text), compact(dye.name)))
             // "af488" finds Alexa Fluor 488, "pecy7" finds PE-Cy7.
-            rank = 2;
+            rank = 3;
         if (rank >= 0)
             hits << Hit{&dye, rank};
     }
     std::stable_sort(hits.begin(), hits.end(), [&](const Hit &x, const Hit &y) {
         if (x.rank != y.rank)
             return x.rank < y.rank;
+        // "pe" is a prefix of both PE and PerCP; the shorter name is the one meant.
+        if (!text.isEmpty() && x.dye->name.size() != y.dye->name.size())
+            return x.dye->name.size() < y.dye->name.size();
         return text.isEmpty() ? x.dye->ex < y.dye->ex : false;
     });
     QVariantList list;
@@ -487,10 +536,10 @@ void Backend::newPanel() {
 
 bool Backend::load(const QString &pathOrUrl) {
     const QString path = localPath(pathOrUrl);
-    QString message;
+    PanelMessage message;
     Panel loaded = Panel::load(path, &message);
     if (!message.isEmpty()) {
-        setError(tr("Could not open %1: %2").arg(QFileInfo(path).fileName(), message));
+        setOpenError(QFileInfo(path).fileName(), message);
         return false;
     }
     m_panel = loaded;
@@ -512,7 +561,7 @@ void Backend::open() {
 bool Backend::writeTo(const QString &path) {
     QString message;
     if (!m_panel.save(path, &message)) {
-        setError(tr("Could not save %1: %2").arg(QFileInfo(path).fileName(), message));
+        setError("Could not save %1: %2", {QFileInfo(path).fileName(), message});
         return false;
     }
     m_path = QFileInfo(path).absoluteFilePath();

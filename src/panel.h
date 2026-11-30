@@ -3,6 +3,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include "spectra.h"
@@ -19,6 +20,18 @@ struct PanelDye {
     bool assigned() const { return laser > 0; }
 };
 
+// A sentence the window can show again after a language switch: the English
+// source (the catalog key) and the values that fill its %1 placeholders.
+// plain is a message Qt already translated, such as a file-system error.
+struct PanelMessage {
+    const char *source = nullptr;
+    QStringList args;
+    QString plain;
+
+    bool isEmpty() const { return source == nullptr && plain.isEmpty(); }
+    QString text() const;
+};
+
 struct Panel {
     QString title;
     QList<Laser> lasers;
@@ -33,8 +46,10 @@ struct Panel {
     QJsonObject toJson() const;
     // Fills *error and returns an empty panel when the JSON isn't a panel.
     static Panel fromJson(const QJsonObject &object, QString *error);
+    static Panel fromJson(const QJsonObject &object, PanelMessage *message);
     bool save(const QString &path, QString *error) const;
     static Panel load(const QString &path, QString *error);
+    static Panel load(const QString &path, PanelMessage *message);
 };
 
 struct Preset {

@@ -1,5 +1,6 @@
 #include "panel.h"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -80,81 +81,117 @@ bool parseFilter(const QString &text, Filter *filter) {
     return filter->width > 0;
 }
 
-Panel failWith(QString *error, const QString &message) {
-    if (error)
-        *error = message;
+Panel failWith(PanelMessage *message, const char *source, const QStringList &args = {}) {
+    if (message) {
+        message->source = source;
+        message->args = args;
+        message->plain.clear();
+    }
+    return {};
+}
+
+Panel failPlain(PanelMessage *message, const QString &plain) {
+    if (message) {
+        *message = {};
+        message->plain = plain;
+    }
     return {};
 }
 
 }  // namespace
 
+QString PanelMessage::text() const {
+    if (!plain.isEmpty())
+        return plain;
+    if (!source)
+        return {};
+    QString rendered = QCoreApplication::translate("Panel", source);
+    for (const auto &arg : args)
+        rendered = rendered.arg(arg);
+    return rendered;
+}
+
 Panel Panel::fromJson(const QJsonObject &object, QString *error) {
+    PanelMessage message;
+    const Panel panel = fromJson(object, &message);
+    if (error && !message.isEmpty())
+        *error = message.text();
+    return panel;
+}
+
+Panel Panel::fromJson(const QJsonObject &object, PanelMessage *message) {
+    if (message)
+        *message = {};
     if (!object.contains("lasers") || !object.value("lasers").isArray())
-        return failWith(error, "Not a Fluor panel: it has no \"lasers\" list.");
+        return failWith(message, "Not a Fluor panel: it has no \"lasers\" list.");
     Panel panel;
     panel.title = object.value("title").toString();
     for (const auto &value : object.value("lasers").toArray()) {
         const QJsonObject item = value.toObject();
         Laser laser{item.value("nm").toInt(), {}};
         if (laser.nm < spectra::First || laser.nm > spectra::Last)
-            return failWith(error, QString("Laser %1 nm is outside %2 to %3 nm.")
-                                       .arg(item.value("nm").toVariant().toString())
-                                       .arg(spectra::First).arg(spectra::Last));
+            return failWith(message, "Laser %1 nm is outside %2 to %3 nm.",
+                            {item.value("nm").toVariant().toString(), QString::number(spectra::First),
+                             QString::number(spectra::Last)});
         for (const auto &text : item.value("filters").toArray()) {
             Filter filter;
             if (!parseFilter(text.toString(), &filter))
-                return failWith(error, QString("Filter \"%1\" on the %2 nm laser is not center/width, as 530/30.")
-                                           .arg(text.toString()).arg(laser.nm));
+                return failWith(message, "Filter \"%1\" on the %2 nm laser is not center/width, as 530/30.",
+                                {text.toString(), QString::number(laser.nm)});
             if (laser.filters.contains(filter))
-                return failWith(error, QString("The %1 nm laser has the %2 filter twice.").arg(laser.nm).arg(filter.name()));
+                return failWith(message, "The %1 nm laser has the %2 filter twice.",
+                                {QString::number(laser.nm), filter.name()});
             laser.filters << filter;
         }
         for (const auto &other : panel.lasers)
             if (other.nm == laser.nm)
-                return failWith(error, QString("There are two %1 nm lasers; list each laser once.").arg(laser.nm));
+                return failWith(message, "There are two %1 nm lasers; list each laser once.",
+                                {QString::number(laser.nm)});
         panel.lasers << laser;
     }
     for (const auto &value : object.value("dyes").toArray()) {
         const QJsonObject item = value.toObject();
         const QString name = item.value("name").toString().trimmed();
         if (name.isEmpty())
-            return failWith(error, "A dye has no name.");
+            return failWith(message, "A dye has no name.");
         PanelDye entry;
         if (item.contains("ex") || item.contains("em")) {
             entry.custom = true;
             entry.dye = Dye{name, item.value("ex").toDouble(), item.value("em").toDouble(),
                             item.value("brightness").toDouble(3)};
             if (entry.dye.brightness < 1 || entry.dye.brightness > 5)
-                return failWith(error, QString("Dye %1's brightness must be from 1 (dim) to 5 (very bright).").arg(name));
+                return failWith(message, "Dye %1's brightness must be from 1 (dim) to 5 (very bright).", {name});
             if (entry.dye.ex < spectra::First || entry.dye.em <= entry.dye.ex || entry.dye.em > spectra::Last)
-                return failWith(error, QString("Dye %1 needs an excitation peak (ex) below its emission peak (em), "
-                                               "both between %2 and %3 nm.")
-                                           .arg(name).arg(spectra::First).arg(spectra::Last));
+                return failWith(message, "Dye %1 needs an excitation peak (ex) below its emission peak (em), both between %2 and %3 nm.",
+                                {name, QString::number(spectra::First), QString::number(spectra::Last)});
         } else if (const Dye *known = spectra::findInLibrary(name)) {
             entry.dye = *known;
         } else {
-            return failWith(error, QString("Unknown dye %1. List the known ones with fluor dyes, "
-                                           "or give it \"ex\" and \"em\" peaks.").arg(name));
+            return failWith(message,
+                            "Unknown dye %1. List the known ones with fluor dyes, or give it \"ex\" and \"em\" peaks.",
+                            {name});
         }
         if (panel.indexOf(entry.dye.name) >= 0)
-            return failWith(error, QString("Dye %1 is in the panel twice.").arg(entry.dye.name));
+            return failWith(message, "Dye %1 is in the panel twice.", {entry.dye.name});
         if (item.contains("laser") || item.contains("filter")) {
             if (!parseFilter(item.value("filter").toString(), &entry.band))
-                return failWith(error, QString("Dye %1's filter is not center/width, as 530/30.").arg(name));
+                return failWith(message, "Dye %1's filter is not center/width, as 530/30.", {name});
             entry.laser = item.value("laser").toInt();
         }
         panel.dyes << entry;
         if (entry.assigned() && panel.channelOf(panel.dyes.size() - 1) < 0)
-            return failWith(error, QString("Dye %1 is on the %2 nm laser's %3 filter, which the instrument doesn't have.")
-                                       .arg(name).arg(entry.laser).arg(entry.band.name()));
+            return failWith(message, "Dye %1 is on the %2 nm laser's %3 filter, which the instrument doesn't have.",
+                            {name, QString::number(entry.laser), entry.band.name()});
     }
     return panel;
 }
 
 bool Panel::save(const QString &path, QString *error) const {
     // QSaveFile writes beside the target and renames over it, so a failed
-    // save never leaves half a panel behind.
+    // save never leaves half a panel behind. Direct write is off so a folder
+    // that cannot hold a temp file fails the save instead of truncating the panel.
     QSaveFile file(path);
+    file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(toJson()).toJson()) < 0 || !file.commit()) {
         if (error)
             *error = file.errorString();
@@ -164,14 +201,24 @@ bool Panel::save(const QString &path, QString *error) const {
 }
 
 Panel Panel::load(const QString &path, QString *error) {
+    PanelMessage message;
+    const Panel panel = load(path, &message);
+    if (error && !message.isEmpty())
+        *error = message.text();
+    return panel;
+}
+
+Panel Panel::load(const QString &path, PanelMessage *message) {
+    if (message)
+        *message = {};
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
-        return failWith(error, file.errorString());
+        return failPlain(message, file.errorString());
     QJsonParseError parse;
     const auto document = QJsonDocument::fromJson(file.readAll(), &parse);
     if (parse.error != QJsonParseError::NoError)
-        return failWith(error, QString("Not valid JSON: %1 at byte %2.").arg(parse.errorString()).arg(parse.offset));
-    return fromJson(document.object(), error);
+        return failWith(message, "Not valid JSON: %1 at byte %2.", {parse.errorString(), QString::number(parse.offset)});
+    return fromJson(document.object(), message);
 }
 
 const QList<Preset> &presets() {

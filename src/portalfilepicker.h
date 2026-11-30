@@ -2,13 +2,14 @@
 
 // The XDG desktop portal file chooser, after Omacut's (MIT, David Heinemeier Hansson).
 
+#include <QDBusContext>
 #include <QVariantMap>
 
 #include "filepicker.h"
 
 class QDBusPendingCallWatcher;
 
-class PortalFilePicker : public FilePicker {
+class PortalFilePicker : public FilePicker, protected QDBusContext {
     Q_OBJECT
 
 public:

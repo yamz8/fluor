@@ -57,7 +57,8 @@
   "%n dyes": {
     "one": "%n barwnik",
     "few": "%n barwniki",
-    "many": "%n barwników"
+    "many": "%n barwników",
+    "other": "%n barwników"
   },
   "Add dye": "Dodaj barwnik",
   "No dyes yet. Press Space to add one.": "Brak barwników. Naciśnij Space, aby dodać.",

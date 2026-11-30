@@ -6,7 +6,7 @@ import QtQuick.Layouts
 Rectangle {
     id: overlay
     signal dismissed()
-    color: Qt.rgba(0, 0, 0, 0.72)
+    color: Qt.rgba(0, 0, 0, theme.light ? 0.35 : 0.72)
 
     readonly property var shortcuts: [
         ["Space", qsTr("Add a dye")],
@@ -33,37 +33,40 @@ Rectangle {
 
     Rectangle {
         anchors.centerIn: parent
-        width: grid.implicitWidth + 64
-        height: grid.implicitHeight + heading.height + 72
-        color: "#16161a"
+        width: Math.min(overlay.width - 48, column.implicitWidth + 64)
+        height: Math.min(overlay.height - 48, column.implicitHeight + 48)
+        color: win.surface
         radius: theme.radius
-        border.color: "#2e2e36"
+        border.color: win.line
 
-        Label {
-            id: heading
-            x: 32
-            y: 24
-            text: qsTr("Keyboard shortcuts")
-            font.bold: true
-            font.pixelSize: 17
-            color: "#e6e6ea"
-        }
-        GridLayout {
-            id: grid
-            x: 32
-            anchors.top: heading.bottom
-            anchors.topMargin: 16
-            columns: 2
-            columnSpacing: 28
-            rowSpacing: 8
-            Repeater {
-                model: overlay.shortcuts.length * 2
-                Label {
-                    readonly property var pair: overlay.shortcuts[Math.floor(index / 2)]
-                    text: index % 2 === 0 ? pair[0] : pair[1]
-                    color: index % 2 === 0 ? theme.accent : "#c8c8d0"
-                    font.bold: index % 2 === 0
-                    font.family: index % 2 === 0 ? "monospace" : Qt.application.font.family
+        // Anchors and layouts mirror; an explicit x would stay on the left in Arabic.
+        ColumnLayout {
+            id: column
+            anchors.fill: parent
+            anchors.margins: 24
+            spacing: 16
+
+            Label {
+                text: qsTr("Keyboard shortcuts")
+                font.bold: true
+                font.pixelSize: 17
+                color: win.textColor
+            }
+            GridLayout {
+                columns: 2
+                columnSpacing: 28
+                rowSpacing: 8
+                Repeater {
+                    model: overlay.shortcuts.length * 2
+                    Label {
+                        readonly property var pair: overlay.shortcuts[Math.floor(index / 2)]
+                        text: index % 2 === 0 ? pair[0] : pair[1]
+                        color: index % 2 === 0 ? theme.accent : win.textColor
+                        font.bold: index % 2 === 0
+                        font.family: index % 2 === 0 ? "monospace" : ""
+                        wrapMode: Text.WordWrap
+                        Layout.maximumWidth: index % 2 === 0 ? 160 : overlay.width - 220
+                    }
                 }
             }
         }

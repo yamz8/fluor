@@ -51,7 +51,7 @@ public:
     double worstSpill() const { return m_analysis.worstSpill; }
     int errorCount() const { return m_analysis.errors(); }
     QVariantList presets() const;
-    QString error() const { return m_error; }
+    QString error() const;
 
     Q_INVOKABLE QVariantList searchDyes(const QString &query) const;
     // Every detector, with how well it sees the dye (0 to 1 of its best) and
@@ -82,6 +82,8 @@ public:
     Q_INVOKABLE void save();
     Q_INVOKABLE void saveAs();
     Q_INVOKABLE void clearError();
+    // The window calls this when the language changes, so a showing error is rebuilt.
+    void retranslate();
 
 signals:
     void changed();
@@ -102,8 +104,17 @@ private:
     QVariantList buildChannels() const;
     QVariantList buildSpill() const;
     QVariantList buildIssues() const;
-    void setError(const QString &message);
+    void setError(const char *source, const QStringList &args = {});
+    void setOpenError(const QString &fileName, const PanelMessage &detail);
     bool writeTo(const QString &path);
+
+    struct ShownError {
+        const char *source = nullptr;
+        QStringList args;
+        PanelMessage detail;
+        bool wrapDetail = false;
+        bool active = false;
+    };
 
     FilePicker *m_picker;
     Panel m_panel;
@@ -114,7 +125,7 @@ private:
     QList<Panel> m_undo, m_redo;
     QString m_lastKey;
     QElapsedTimer m_lastEdit;
-    QString m_error;
+    ShownError m_error;
     bool m_dirty = false;
     QVariantList m_dyes, m_lasers, m_channels, m_spill, m_issues;
 };

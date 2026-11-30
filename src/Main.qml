@@ -12,18 +12,20 @@ ApplicationWindow {
     minimumHeight: 560
     visible: true
     title: (backend.dirty ? "• " : "") + (backend.title || backend.fileName || qsTr("Untitled panel")) + " — Fluor"
-    color: "#0e0e10"
+    color: theme.background
 
-    Material.theme: Material.Dark
+    Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
-    Material.roundedScale: theme.radius
+    Material.background: theme.background
+    Material.foreground: theme.foreground
 
-    readonly property color surface: "#16161a"
-    readonly property color line: "#26262c"
-    readonly property color textColor: "#e6e6ea"
-    readonly property color muted: "#8a8a94"
-    readonly property color danger: "#ff6b81"
-    readonly property color caution: "#f5b041"
+    readonly property color surface: theme.colors.lighter_background
+    readonly property color line: theme.colors.selection
+    readonly property color textColor: theme.foreground
+    readonly property color muted: theme.colors.muted
+    readonly property color faint: theme.colors.dark_foreground
+    readonly property color danger: theme.colors.red
+    readonly property color caution: theme.colors.yellow
 
     property int selected: backend.dyes.length > 0 ? 0 : -1
     property int laserView: -1
@@ -38,12 +40,25 @@ ApplicationWindow {
     readonly property bool modal: dyePicker.opened || channelPicker.opened || instrument.opened || confirm.opened
     // Typing into a field must not trigger the single-key shortcuts.
     readonly property bool typing: activeFocusItem !== null && activeFocusItem.hasOwnProperty("cursorPosition")
-    readonly property bool keys: !modal && !typing
+    // The shortcut overlay eats the keyboard too, not only clicks.
+    readonly property bool keys: !modal && !typing && !helpVisible
 
     // Numbers follow the Omarchy language's digits and separators.
     function num(value) {
-        translator.language
-        return Number(value).toLocaleString(Qt.locale(), 'f', 0)
+        // Reading the language keeps the digits in step when Omarchy switches.
+        const locale = translator.language.length >= 0 ? Qt.locale() : Qt.locale()
+        return Number(value).toLocaleString(locale, 'f', 0)
+    }
+    // The title field keeps its edit until it loses focus. Save, quit, and
+    // open have to take it first, or the file is written without the new name.
+    function commitTitle() {
+        backend.setTitle(titleField.text)
+        titleField.text = backend.title
+    }
+    function removeDyeAt(index) {
+        if (index < 0) return
+        if (index < selected) selected -= 1
+        backend.removeDye(index)
     }
     function pct(value) { return qsTr("%1%").arg(num(Math.round(value * 100))) }
 
@@ -85,6 +100,7 @@ ApplicationWindow {
 
     // Unsaved work is never dropped without asking.
     function guard(action) {
+        commitTitle()
         if (!backend.dirty) { run(action); return }
         pending = action
         confirm.open()
@@ -128,7 +144,7 @@ ApplicationWindow {
     Shortcut { sequence: "Left"; context: Qt.ApplicationShortcut; enabled: win.keys && win.selected >= 0; onActivated: backend.stepChannel(win.selected, -1) }
     Shortcut { sequence: "Right"; context: Qt.ApplicationShortcut; enabled: win.keys && win.selected >= 0; onActivated: backend.stepChannel(win.selected, 1) }
     Shortcut { sequences: ["Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: win.keys && win.selected >= 0; onActivated: win.openChannelPicker() }
-    Shortcut { sequences: ["Delete", "Backspace"]; context: Qt.ApplicationShortcut; enabled: win.keys && win.selected >= 0; onActivated: backend.removeDye(win.selected) }
+    Shortcut { sequences: ["Delete", "Backspace"]; context: Qt.ApplicationShortcut; enabled: win.keys && win.selected >= 0; onActivated: win.removeDyeAt(win.selected) }
     Shortcut { sequence: "0"; context: Qt.ApplicationShortcut; enabled: win.keys; onActivated: win.laserView = -1 }
     Repeater {
         model: 9
@@ -141,12 +157,12 @@ ApplicationWindow {
             }
         }
     }
-    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.modal; onActivated: backend.undo() }
-    Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; context: Qt.ApplicationShortcut; enabled: !win.modal; onActivated: backend.redo() }
-    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !win.modal; onActivated: win.guard("new") }
-    Shortcut { sequence: "Ctrl+O"; context: Qt.ApplicationShortcut; enabled: !win.modal; onActivated: win.guard("open") }
-    Shortcut { sequence: "Ctrl+S"; context: Qt.ApplicationShortcut; enabled: !win.modal; onActivated: backend.save() }
-    Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; enabled: !win.modal; onActivated: backend.saveAs() }
+    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.modal && !win.typing && !win.helpVisible; onActivated: backend.undo() }
+    Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; context: Qt.ApplicationShortcut; enabled: !win.modal && !win.typing && !win.helpVisible; onActivated: backend.redo() }
+    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !win.modal && !win.helpVisible; onActivated: win.guard("new") }
+    Shortcut { sequence: "Ctrl+O"; context: Qt.ApplicationShortcut; enabled: !win.modal && !win.helpVisible; onActivated: win.guard("open") }
+    Shortcut { sequence: "Ctrl+S"; context: Qt.ApplicationShortcut; enabled: !win.modal && !win.helpVisible; onActivated: { win.commitTitle(); backend.save() } }
+    Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; enabled: !win.modal && !win.helpVisible; onActivated: { win.commitTitle(); backend.saveAs() } }
     Shortcut { sequence: "Escape"; context: Qt.ApplicationShortcut; enabled: win.helpVisible || win.typing && !win.modal
         onActivated: { if (win.helpVisible) win.helpVisible = false; else content.forceActiveFocus() } }
 
@@ -191,6 +207,7 @@ ApplicationWindow {
                     // floating label would sit on top of the title.
                     TextInput {
                         id: titleField
+                        objectName: "titleField"
                         Layout.preferredWidth: 280
                         Layout.alignment: Qt.AlignVCenter
                         text: backend.title
@@ -250,16 +267,30 @@ ApplicationWindow {
                         text: qsTr("Excitation")
                         onToggled: win.showExcitation = checked
                         focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
                     }
-                    Button { flat: true; text: qsTr("Instrument"); onClicked: instrument.open(); focusPolicy: Qt.NoFocus }
+                    Button {
+                        flat: true
+                        text: qsTr("Instrument")
+                        onClicked: instrument.open()
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                    }
                     Button {
                         flat: true
                         text: qsTr("Auto-assign")
                         enabled: backend.dyes.length > 0
                         onClicked: backend.autoAssign()
                         focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
                     }
-                    Button { flat: true; text: "?"; onClicked: win.helpVisible = !win.helpVisible; focusPolicy: Qt.NoFocus }
+                    Button {
+                        flat: true
+                        text: "?"
+                        onClicked: win.helpVisible = !win.helpVisible
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                    }
                 }
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: win.line }
             }
@@ -294,6 +325,7 @@ ApplicationWindow {
                                 highlighted: true
                                 onClicked: dyePicker.open()
                                 focusPolicy: Qt.NoFocus
+                                Material.roundedScale: theme.radius
                             }
                         }
 
@@ -311,7 +343,7 @@ ApplicationWindow {
                                 selected: index === win.selected
                                 onPicked: win.selected = index
                                 onChooseChannel: { win.selected = index; win.openChannelPicker() }
-                                onRemove: backend.removeDye(index)
+                                onRemove: win.removeDyeAt(index)
                             }
                             Label {
                                 anchors.centerIn: parent
@@ -324,7 +356,7 @@ ApplicationWindow {
                             }
                         }
 
-                        Rectangle { Layout.fillWidth: true; height: 1; color: win.line }
+                        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: win.line }
 
                         RowLayout {
                             Layout.fillWidth: true
@@ -363,7 +395,9 @@ ApplicationWindow {
                                     Rectangle {
                                         Layout.alignment: Qt.AlignTop
                                         Layout.topMargin: 5
-                                        width: 8; height: 8; radius: 4
+                                        Layout.preferredWidth: 8
+                                        Layout.preferredHeight: 8
+                                        radius: 4
                                         color: win.severityColor(modelData.severity)
                                     }
                                     Label {
@@ -401,6 +435,11 @@ ApplicationWindow {
                         selected: win.selected
                         excitation: win.showExcitation
                         emptyText: qsTr("Press Space to add a dye")
+                        textColor: win.textColor
+                        faintColor: win.muted
+                        gridColor: win.line
+                        tagColor: win.surface
+                        language: translator.language
 
                         HoverHandler {
                             id: hover
@@ -425,7 +464,7 @@ ApplicationWindow {
                         }
                     }
 
-                    Rectangle { Layout.fillWidth: true; height: 1; color: win.line; visible: matrix.visible }
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: win.line; visible: matrix.visible }
 
                     SpilloverMatrix {
                         id: matrix
@@ -443,13 +482,19 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 40
                 visible: backend.error !== ""
-                color: "#3a1820"
+                color: Qt.rgba(win.danger.r, win.danger.g, win.danger.b, theme.light ? 0.16 : 0.28)
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 16
                     anchors.rightMargin: 8
                     Label { text: backend.error; color: win.danger; elide: Text.ElideRight; Layout.fillWidth: true }
-                    Button { flat: true; text: qsTr("Dismiss"); onClicked: backend.clearError(); focusPolicy: Qt.NoFocus }
+                    Button {
+                        flat: true
+                        text: qsTr("Dismiss")
+                        onClicked: backend.clearError()
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                    }
                 }
             }
         }
@@ -463,6 +508,7 @@ ApplicationWindow {
 
     DyePicker {
         id: dyePicker
+        objectName: "dyePicker"
         anchors.centerIn: Overlay.overlay
         onChosen: function(name) {
             if (backend.addDye(name)) win.select(backend.dyes.length - 1)
@@ -485,9 +531,12 @@ ApplicationWindow {
         id: confirm
         anchors.centerIn: Overlay.overlay
         modal: true
+        focus: true
         title: qsTr("Save changes to this panel?")
+        Material.theme: theme.light ? Material.Light : Material.Dark
+        Material.accent: theme.accent
         Material.roundedScale: theme.radius
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.6) }
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, theme.light ? 0.35 : 0.6) }
         background: Rectangle {
             color: win.surface
             radius: theme.radius
@@ -500,17 +549,21 @@ ApplicationWindow {
             font.pixelSize: 18
             font.bold: true
             color: win.textColor
+            LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         }
         Label {
             text: qsTr("Your changes will be lost if you don't save them.")
             color: win.muted
+            LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         }
         footer: DialogButtonBox {
             background: Item {}
-            Button { text: qsTr("Save"); highlighted: true; DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
-            Button { text: qsTr("Don't save"); DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole }
-            Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
-            onAccepted: backend.save()
+            LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+            LayoutMirroring.childrenInherit: true
+            Button { text: qsTr("Save"); highlighted: true; DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole; Material.roundedScale: theme.radius }
+            Button { text: qsTr("Don't save"); DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole; Material.roundedScale: theme.radius }
+            Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole; Material.roundedScale: theme.radius }
+            onAccepted: { win.commitTitle(); backend.save() }
             onRejected: win.pending = ""
             onClicked: function(button) {
                 if (button.DialogButtonBox.buttonRole === DialogButtonBox.DestructiveRole) {

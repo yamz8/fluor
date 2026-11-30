@@ -4,7 +4,7 @@ pkgrel=1
 pkgdesc='Plan fluorophore panels against your lasers and filters'
 arch=('x86_64' 'aarch64')
 license=('MIT')
-depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'xdg-desktop-portal')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'xdg-desktop-portal')
 makedepends=('gcc' 'make')
 source=()
 sha256sums=()
@@ -20,4 +20,5 @@ package() {
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 "$startdir/fluor.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/fluor.svg"
   install -Dm644 "$startdir/fluor.desktop" "$pkgdir/usr/share/applications/fluor.desktop"
+  install -Dm644 "$startdir/fluor-mime.xml" "$pkgdir/usr/share/mime/packages/fluor.xml"
 }

@@ -20,7 +20,7 @@ ItemDelegate {
 
     background: Rectangle {
         color: row.selected ? Qt.rgba(Material.accent.r, Material.accent.g, Material.accent.b, 0.12)
-                            : row.hovered ? "#1c1c22" : "transparent"
+                            : row.hovered ? win.line : "transparent"
         Rectangle {
             width: 3
             height: parent.height
@@ -31,7 +31,7 @@ ItemDelegate {
     contentItem: RowLayout {
         spacing: 10
         Rectangle {
-            width: 12; height: 12; radius: 6
+            implicitWidth: 12; implicitHeight: 12; radius: 6
             color: row.dye.color
         }
         ColumnLayout {
@@ -46,7 +46,7 @@ ItemDelegate {
                     text: row.dye.name
                     font.bold: true
                     elide: Text.ElideRight
-                    color: "#e6e6ea"
+                    color: win.textColor
                 }
                 Label {
                     id: stars
@@ -63,7 +63,7 @@ ItemDelegate {
                 Layout.fillWidth: true
                 text: qsTr("ex %1 · em %2").arg(win.num(row.dye.ex)).arg(win.num(row.dye.em))
                 font.pixelSize: 12
-                color: "#8a8a94"
+                color: win.muted
                 elide: Text.ElideRight
             }
         }
@@ -76,7 +76,7 @@ ItemDelegate {
             onClicked: row.chooseChannel()
             contentItem: Label {
                 text: row.dye.channel >= 0 ? row.dye.channelName : qsTr("No detector")
-                color: row.dye.channel >= 0 ? row.dye.channelColor : "#ff6b81"
+                color: row.dye.channel >= 0 ? row.dye.channelColor : win.danger
                 font.pixelSize: 12
                 font.bold: row.dye.channel < 0
                 horizontalAlignment: Text.AlignHCenter

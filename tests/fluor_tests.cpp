@@ -2,6 +2,13 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQmlExpression>
+#include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -10,6 +17,7 @@
 #include "filepicker.h"
 #include "panel.h"
 #include "spectra.h"
+#include "spectraplot.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -217,6 +225,8 @@ private slots:
         Backend backend;
         QCOMPARE(backend.searchDyes("af488").value(0).toMap()["name"].toString(), QString("Alexa Fluor 488"));
         QCOMPARE(backend.searchDyes("pecy7").value(0).toMap()["name"].toString(), QString("PE-Cy7"));
+        // "pe" is a prefix of PerCP as well as PE; the dye the letters name comes first.
+        QCOMPARE(backend.searchDyes("pe").value(0).toMap()["name"].toString(), QString("PE"));
         const auto red = backend.searchDyes("640");
         QVERIFY(!red.isEmpty());
         for (const auto &hit : red)
@@ -342,8 +352,10 @@ private slots:
     {
         QTemporaryDir dir;
         Theme theme(dir.path());
-        QCOMPARE(theme.accent(), QString("#FFD60A"));
-        QCOMPARE(theme.accentForeground(), QString("black"));
+        QCOMPARE(theme.accent(), QColor("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QColor("black"));
+        QCOMPARE(theme.background(), QColor("#0e0e10"));
+        QVERIFY(!theme.light());
     }
 
     void themeReadsAccent()
@@ -352,12 +364,18 @@ private slots:
         QDir(dir.path()).mkpath("theme");
         QFile colors(dir.path() + "/theme/colors.toml");
         QVERIFY(colors.open(QIODevice::WriteOnly));
-        colors.write("accent = \"#112233\"\n");
+        colors.write("mode = \"light\"\n"
+                     "accent = #112233 # bare, with a comment\n"
+                     "background = \"#fff8e7\"\n"
+                     "foreground = '#1a1a1a'\n");
         colors.close();
 
         Theme theme(dir.path());
-        QCOMPARE(theme.accent(), QString("#112233"));
-        QCOMPARE(theme.accentForeground(), QString("white"));
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        QCOMPARE(theme.accentForeground(), QColor("white"));
+        QCOMPARE(theme.background(), QColor("#fff8e7"));
+        QCOMPARE(theme.foreground(), QColor("#1a1a1a"));
+        QVERIFY(theme.light());
     }
 
     void themeFollowsHyprlandRounding()
@@ -372,10 +390,207 @@ private slots:
         QVERIFY(QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         QVERIFY(write(response, "{\"int\":0}"));
 
-        Theme theme(dir.path(), nullptr, command);
+        QLocalServer server;
+        QVERIFY(server.listen(dir.filePath("events.sock")));
+        Theme theme(dir.path(), nullptr, command, server.fullServerName());
+        QTRY_VERIFY(server.hasPendingConnections());
+        QLocalSocket *peer = server.nextPendingConnection();
+        QVERIFY(peer);
         QCOMPARE(theme.radius(), 0);
         QVERIFY(write(response, "{\"int\":6}"));
+        // Rounding follows Hyprland's configreloaded event, not a poll.
+        peer->write("configreloaded>>\n");
+        QVERIFY(peer->flush());
         QTRY_COMPARE(theme.radius(), 6);
+    }
+
+    void panelErrorsFollowTheLanguage()
+    {
+        QTemporaryDir dir;
+        write(dir.filePath("language"), "da\n");
+        write(dir.filePath("da.json"), R"({"A dye has no name.": "Et farvestof har intet navn."})");
+        Translator translator(dir.filePath("language"), dir.path());
+        QCoreApplication *app = QCoreApplication::instance();
+        app->installTranslator(&translator);
+        QString error;
+        Panel::fromJson(QJsonDocument::fromJson(R"({"lasers": [], "dyes": [{"ex": 1}]})").object(), &error);
+        QVERIFY2(error.contains("Et farvestof har intet navn."), qPrintable(error));
+        app->removeTranslator(&translator);
+    }
+
+    void windowKeepsTitleSelectionAndShortcuts()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        write(dir.filePath("language"), "en\n");
+        Translator translator(dir.filePath("language"), QFileInfo(__FILE__).dir().filePath("../src/i18n"));
+        Theme theme(dir.path());
+        FakePicker picker;
+        picker.savePath = dir.filePath("saved");
+        Backend backend(&picker);
+        auto *app = QCoreApplication::instance();
+        app->installTranslator(&translator);
+        struct Uninstall {
+            QCoreApplication *app;
+            Translator *translator;
+            ~Uninstall() { app->removeTranslator(translator); }
+        } uninstall{app, &translator};
+
+        qmlRegisterType<SpectraPlot>("Fluor", 1, 0, "SpectraPlot");
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        QObject::connect(&engine, &QQmlEngine::warnings, &engine, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                if (!error.toString().contains("layoutDirection"))
+                    warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY2(!engine.rootObjects().isEmpty(), qPrintable(warnings.join("\n")));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+
+        auto *title = window->findChild<QObject *>("titleField");
+        QVERIFY(title);
+        title->setProperty("text", "Renamed");
+        bool saved = false;
+        for (QObject *shortcut : window->findChildren<QObject *>()) {
+            if (qstrcmp(shortcut->metaObject()->className(), "QQuickShortcut") != 0)
+                continue;
+            if (shortcut->property("sequence").toString() == "Ctrl+S" && shortcut->property("enabled").toBool()) {
+                QMetaObject::invokeMethod(shortcut, "activated");
+                saved = true;
+                break;
+            }
+        }
+        QVERIFY(saved);
+        QCOMPARE(backend.panel().title, QString("Renamed"));
+        QCOMPARE(picker.saves, 1);
+
+        backend.addDye("BV421");
+        backend.addDye("FITC");
+        backend.addDye("PE");
+        window->setProperty("selected", 2);
+        QQmlExpression remove(qmlContext(window), window, "removeDyeAt(0)");
+        QVERIFY(remove.evaluate().isValid() || !remove.hasError());
+        QVERIFY2(!remove.hasError(), qPrintable(remove.error().toString()));
+        QCOMPARE(window->property("selected").toInt(), 1);
+        QCOMPARE(backend.dyes().at(0).toMap()["name"].toString(), QString("FITC"));
+
+        auto *dyePicker = window->findChild<QObject *>("dyePicker");
+        QVERIFY(dyePicker);
+        QMetaObject::invokeMethod(dyePicker, "open");
+        QMetaObject::invokeMethod(dyePicker, "close");
+        backend.addDye("APC");
+        QMetaObject::invokeMethod(dyePicker, "open");
+        bool inPanel = false;
+        for (const auto &hit : dyePicker->property("results").toList())
+            if (hit.toMap()["name"].toString() == "APC")
+                inPanel = hit.toMap()["inPanel"].toBool();
+        QCOMPARE(inPanel, true);
+
+        window->setProperty("helpVisible", true);
+        const int before = backend.dyes().size();
+        bool sawDelete = false;
+        for (QObject *shortcut : window->findChildren<QObject *>()) {
+            if (qstrcmp(shortcut->metaObject()->className(), "QQuickShortcut") != 0)
+                continue;
+            if (shortcut->property("sequences").toStringList().contains("Delete")) {
+                QVERIFY(!shortcut->property("enabled").toBool());
+                sawDelete = true;
+            }
+        }
+        QVERIFY(sawDelete);
+        QCOMPARE(backend.dyes().size(), before);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    void catalogsMatchTheSourceStrings()
+    {
+        const QDir source(QFileInfo(__FILE__).dir().filePath("../src"));
+        QStringList files;
+        for (const auto &name : source.entryList({"*.qml", "*.cpp"}))
+            files << source.filePath(name);
+        // tr() and qsTr() take the English sentence; translate() takes a context and then the sentence.
+        const QRegularExpression call(QStringLiteral("(?<![\\w.])(?:qsTr|tr)\\(\\s*\"((?:\\\\.|[^\"\\\\])*)\""));
+        const QRegularExpression translated(QStringLiteral(
+            "translate\\(\\s*\"(?:Panel|PortalFilePicker|Backend)\"\\s*,\\s*\"((?:\\\\.|[^\"\\\\])*)\""));
+        QSet<QString> strings;
+        for (const auto &path : files) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QString text = QString::fromUtf8(file.readAll());
+            auto collect = [&](const QRegularExpression &expression) {
+                auto it = expression.globalMatch(text);
+                while (it.hasNext()) {
+                    QString literal = it.next().captured(1);
+                    literal.replace(QStringLiteral("\\\""), QStringLiteral("\""));
+                    literal.replace(QStringLiteral("\\n"), QStringLiteral("\n"));
+                    strings.insert(literal);
+                }
+            };
+            collect(call);
+            collect(translated);
+        }
+        // failWith keeps the English sentence as a catalog key.
+        const QRegularExpression fail(QStringLiteral("failWith\\(message,\\s*\"((?:\\\\.|[^\"\\\\])*)\""));
+        QFile panel(source.filePath("panel.cpp"));
+        QVERIFY(panel.open(QIODevice::ReadOnly));
+        auto fails = fail.globalMatch(QString::fromUtf8(panel.readAll()));
+        while (fails.hasNext()) {
+            QString literal = fails.next().captured(1);
+            literal.replace("\\\"", "\"");
+            strings.insert(literal);
+        }
+        QFile desktop(QFileInfo(__FILE__).dir().filePath("../pkgbuild/fluor.desktop"));
+        QVERIFY(desktop.open(QIODevice::ReadOnly));
+        const auto comment = QRegularExpression("^Comment=(.+)$", QRegularExpression::MultilineOption)
+                                 .match(QString::fromUtf8(desktop.readAll()));
+        QVERIFY(comment.hasMatch());
+        strings.insert(comment.captured(1));
+
+        QFile enFile(source.filePath("i18n/en.json"));
+        QVERIFY(enFile.open(QIODevice::ReadOnly));
+        const QJsonObject en = QJsonDocument::fromJson(enFile.readAll()).object();
+        QSet<QString> enKeys;
+        for (auto it = en.begin(); it != en.end(); ++it)
+            enKeys.insert(it.key());
+        const QSet<QString> missing = strings - enKeys;
+        const QSet<QString> extra = enKeys - strings;
+        QVERIFY2(missing.isEmpty(), qPrintable(QStringList(missing.values()).join("\n")));
+        QVERIFY2(extra.isEmpty(), qPrintable(QStringList(extra.values()).join("\n")));
+
+        const QDir i18n(source.filePath("i18n"));
+        for (const auto &name : i18n.entryList({"*.json"})) {
+            if (name == "en.json")
+                continue;
+            QFile file(i18n.filePath(name));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QJsonObject catalog = QJsonDocument::fromJson(file.readAll()).object();
+            for (auto it = catalog.begin(); it != catalog.end(); ++it) {
+                QVERIFY2(en.contains(it.key()), qPrintable(name + ": " + it.key()));
+                const auto numbered = [](const QString &text) {
+                    QStringList found;
+                    QRegularExpression placeholders("%\\d+");
+                    auto match = placeholders.globalMatch(text);
+                    while (match.hasNext())
+                        found << match.next().captured(0);
+                    found.sort();
+                    return found;
+                };
+                if (it.value().isObject()) {
+                    const QJsonObject forms = it.value().toObject();
+                    QVERIFY2(forms.contains("other"), qPrintable(name + ": " + it.key()));
+                    for (auto form = forms.begin(); form != forms.end(); ++form)
+                        if (it.key().contains("%n"))
+                            QVERIFY2(form.value().toString().contains("%n"), qPrintable(name + ": " + it.key()));
+                } else if (en.value(it.key()).isString()) {
+                    QCOMPARE(numbered(it.value().toString()), numbered(it.key()));
+                }
+            }
+        }
     }
 
     void translatorFallsBackToEnglish()

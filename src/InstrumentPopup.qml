@@ -10,13 +10,17 @@ Popup {
     modal: true
     focus: true
     padding: 0
+    Material.theme: theme.light ? Material.Light : Material.Dark
+    Material.accent: theme.accent
+    Material.background: theme.background
+    Material.foreground: theme.foreground
     Material.roundedScale: theme.radius
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.6) }
+    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, theme.light ? 0.35 : 0.6) }
 
     background: Rectangle {
-        color: "#16161a"
+        color: win.surface
         radius: theme.radius
-        border.color: "#2e2e36"
+        border.color: win.line
     }
 
     contentItem: ColumnLayout {
@@ -31,7 +35,7 @@ Popup {
                 text: qsTr("Instrument")
                 font.bold: true
                 font.pixelSize: 17
-                color: "#e6e6ea"
+                color: win.textColor
                 Layout.fillWidth: true
             }
             ComboBox {
@@ -39,17 +43,18 @@ Popup {
                 Layout.preferredWidth: 300
                 model: backend.presets
                 displayText: qsTr("Start from a preset…")
+                Material.roundedScale: theme.radius
                 delegate: ItemDelegate {
                     width: presetBox.width
                     contentItem: ColumnLayout {
                         spacing: 0
-                        Label { text: win.presetName(modelData.id); color: "#e6e6ea" }
-                        Label { text: modelData.lasers + " nm"; color: "#8a8a94"; font.pixelSize: 12 }
+                        Label { text: win.presetName(modelData.id); color: win.textColor }
+                        Label { text: modelData.lasers + " nm"; color: win.muted; font.pixelSize: 12 }
                     }
                     onClicked: backend.applyPreset(modelData.id)
                 }
             }
-            ToolButton { text: "×"; onClicked: popup.close() }
+            ToolButton { text: "×"; onClicked: popup.close(); Material.roundedScale: theme.radius }
         }
 
         ScrollView {
@@ -77,7 +82,7 @@ Popup {
                         Layout.leftMargin: 16
                         Layout.rightMargin: 16
                         implicitHeight: cardColumn.implicitHeight + 24
-                        color: "#1c1c22"
+                        color: theme.light ? theme.colors.dark_background : theme.colors.lighter_background
                         radius: theme.radius
                         border.color: Qt.rgba(card.tint.r, card.tint.g, card.tint.b, 0.35)
 
@@ -91,20 +96,21 @@ Popup {
 
                             RowLayout {
                                 spacing: 10
-                                Rectangle { width: 14; height: 14; radius: 7; color: card.info.color }
-                                Label { text: qsTr("Laser"); color: "#e6e6ea"; font.bold: true }
+                                Rectangle { implicitWidth: 14; implicitHeight: 14; radius: 7; color: card.info.color }
+                                Label { text: qsTr("Laser"); color: win.textColor; font.bold: true }
                                 CompactSpinBox {
                                     from: 300; to: 900
                                     editable: true
                                     value: card.info.nm
                                     onValueModified: backend.setLaser(card.laser, value)
                                 }
-                                Label { text: "nm"; color: "#8a8a94" }
+                                Label { text: "nm"; color: win.muted }
                                 Item { Layout.fillWidth: true }
                                 Button {
                                     flat: true
                                     text: qsTr("Remove laser")
                                     onClicked: backend.removeLaser(card.laser)
+                                    Material.roundedScale: theme.radius
                                 }
                             }
 
@@ -114,16 +120,16 @@ Popup {
                                     readonly property var filter: card.info.filters[index] || ({ center: 0, width: 0, color: "#ffffff" })
                                     readonly property int filterIndex: index
                                     spacing: 8
-                                    Item { width: 24 }
-                                    Rectangle { width: 10; height: 10; radius: 5; color: filter.color }
-                                    Label { text: qsTr("Filter"); color: "#b8b8c0"; Layout.preferredWidth: 56 }
+                                    Item { implicitWidth: 24 }
+                                    Rectangle { implicitWidth: 10; implicitHeight: 10; radius: 5; color: filter.color }
+                                    Label { text: qsTr("Filter"); color: win.textColor; Layout.preferredWidth: 56 }
                                     CompactSpinBox {
                                         from: 300; to: 900
                                         editable: true
                                         value: filter.center
                                         onValueModified: backend.setFilter(card.laser, filterIndex, value, filter.width)
                                     }
-                                    Label { text: "/"; color: "#8a8a94" }
+                                    Label { text: "/"; color: win.muted }
                                     CompactSpinBox {
                                         from: 1; to: 300
                                         editable: true
@@ -134,6 +140,7 @@ Popup {
                                     ToolButton {
                                         text: "×"
                                         onClicked: backend.removeFilter(card.laser, filterIndex)
+                                        Material.roundedScale: theme.radius
                                         ToolTip.visible: hovered
                                         ToolTip.delay: 500
                                         ToolTip.text: qsTr("Remove filter")
@@ -145,6 +152,7 @@ Popup {
                                 flat: true
                                 text: qsTr("Add filter")
                                 onClicked: backend.addFilter(card.laser)
+                                Material.roundedScale: theme.radius
                             }
                         }
                     }
@@ -160,11 +168,12 @@ Popup {
                         editable: true
                         value: 561
                     }
-                    Label { text: "nm"; color: "#8a8a94" }
+                    Label { text: "nm"; color: win.muted }
                     Button {
                         text: qsTr("Add laser")
                         highlighted: true
                         onClicked: backend.addLaser(newLaser.value)
+                        Material.roundedScale: theme.radius
                     }
                 }
             }
@@ -175,7 +184,7 @@ Popup {
             Layout.margins: 12
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
-            color: "#6a6a74"
+            color: win.faint
             font.pixelSize: 12
             text: qsTr("Filters are bandpass, written center/width: 530/30 passes 515 to 545 nm.")
         }
